@@ -23,10 +23,12 @@ $ErrorActionPreference = 'Stop'
 $system = Get-CimInstance -ClassName Win32_ComputerSystemProduct | Select-Object -First 1
 $bios = Get-CimInstance -ClassName Win32_BIOS | Select-Object -First 1
 $board = Get-CimInstance -ClassName Win32_BaseBoard | Select-Object -First 1
+$machine_guid = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Cryptography' -Name MachineGuid).MachineGuid
 [pscustomobject]@{
     system_uuid = $system.UUID
     bios_serial = $bios.SerialNumber
     baseboard_serial = $board.SerialNumber
+    machine_guid = $machine_guid
 } | ConvertTo-Json -Compress
 """
 
@@ -70,7 +72,7 @@ def _normalized_hardware_value(value: Any) -> str:
 
 
 def get_machine_fingerprint() -> str:
-    """Return a fixed-length SHA-256 fingerprint of the selected SMBIOS values."""
+    """Return a fixed-length SHA-256 fingerprint of SMBIOS values and Windows MachineGuid."""
     if os.name != "nt":
         raise FingerprintError("Machine-bound activation is currently supported on Windows only.")
     try:
@@ -94,6 +96,7 @@ def get_machine_fingerprint() -> str:
         "system_uuid": _normalized_hardware_value(identifiers.get("system_uuid")),
         "bios_serial": _normalized_hardware_value(identifiers.get("bios_serial")),
         "baseboard_serial": _normalized_hardware_value(identifiers.get("baseboard_serial")),
+        "machine_guid": _normalized_hardware_value(identifiers.get("machine_guid")),
     }
     valid_count = sum(bool(value) for value in canonical.values())
     if valid_count < 2:

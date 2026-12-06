@@ -15,6 +15,17 @@ After a timeline has been generated and its referenced media files exist, render
 python source/rendering/ffmpeg_engine.py
 ```
 
+The operator workflow is `SCHEDULE.bat` (Step 1), `VIDEOS.bat` (Step 2), then
+`RUN.bat` (Step 3). Step 2 saves a sidecar render manifest with measured clip
+durations under `videos/output/render_manifests/`; the corresponding
+`videos/output/renders/<timeline>_rendered/` folder contains video clips only,
+ready to select in vMix. Step 3 confirms the local system time and adjusts that
+rendered folder in place. Early starts receive a generated black lead-in; late
+starts remove elapsed clips and trim the first partial clip using actual
+rendered durations. Step 3 updates the sidecar manifest and refuses to adjust
+the same render twice. It warns and asks for confirmation when more than half
+the schedule has elapsed, and stops when more than three quarters has elapsed.
+
 The renderer uses the latest saved timeline by default. Pass `--timeline <path>` to choose one explicitly. Outputs are placed in a new folder under `videos/output/renders/`; source streams are copied without re-encoding, while timeline black intervals are generated as 1080p, 30 fps, silent MP4 clips.
 
 For movie-and-ad-only testing, `source/config/settings.json` currently has all three `schedule_toggles` set to `false`. This skips the morning block, movie-gap song filler, and broadcast-ending song filler so a simulation can start at 09:00 with explicit empty gaps. Set the switches to `true` to restore those schedule blocks; when an individual switch is omitted, the application treats it as enabled.

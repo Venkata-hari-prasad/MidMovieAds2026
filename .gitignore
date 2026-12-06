@@ -2,6 +2,7 @@ __pycache__/
 *.py[cod]
 videos/output/timelines/
 videos/output/renders/
+videos/output/render_manifests/
 videos/**/*.mp4
 videos/**/*.mkv
 source/license.txt

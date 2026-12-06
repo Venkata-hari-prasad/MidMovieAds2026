@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+import uuid
 from typing import Any
 
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
@@ -39,6 +41,7 @@ MAX_MOVIE_DRIFT_SECONDS = 2 * 60.0
 BLACK_WIDTH = 1920
 BLACK_HEIGHT = 1080
 BLACK_FRAME_RATE = 30
+SAFE_WINDOWS_PATH_LENGTH = 240
 
 
 def latest_timeline(timeline_directory: str | Path | None = None) -> Path:
@@ -127,22 +130,29 @@ def _tag_for(item: dict[str, Any]) -> str:
     raise RenderingError(f"Unsupported media type on timeline item {item['sequence']}: {media_type!r}")
 
 
-def _output_name(item: dict[str, Any], total_items: int) -> str:
+def _output_name(
+    item: dict[str, Any],
+    total_items: int,
+) -> str:
     sequence = item["sequence"]
     width = 3 if total_items < 1000 else 4
     serial = str(sequence).zfill(width)
     tag = _tag_for(item)
     if item["media_type"] in {"empty_gap", "black_video_placeholder"}:
-        return f"{serial}_{tag}_black_{sequence:04d}.mp4"
+        return f"{serial}_{tag}.mp4"
 
     source_name = item.get("source_filename")
     if not isinstance(source_name, str) or not source_name.strip():
         raise RenderingError(f"Source filename is missing on timeline item {sequence}.")
-    basename = Path(source_name).name
-    suffix = Path(item.get("source_path", basename)).suffix.lower()
+    suffix = Path(item.get("source_path", source_name)).suffix.lower()
     if suffix not in {".mp4", ".mkv"}:
         raise RenderingError(f"Unsupported output container for {source_name}; expected MP4 or MKV.")
-    return f"{serial}_{tag}_{basename}"
+    return f"{serial}_{tag}{suffix}"
+
+
+def _windows_path_length(path: Path) -> int:
+    """Count path characters as Windows does, including non-BMP Unicode characters."""
+    return len(str(path).encode("utf-16-le")) // 2
 
 
 def _ffprobe_json(ffprobe: str, media_path: Path) -> dict[str, Any]:
@@ -381,6 +391,24 @@ def render_timeline(
     session: RenderSession | None = None
     try:
         session = OutputManager(root).create_session(timeline_path)
+        output_paths = [
+            directory / filename
+            for directory in (session.staging_directory, session.final_directory)
+            for _, _, _, filename in prepared
+        ]
+        if any(_windows_path_length(path) > SAFE_WINDOWS_PATH_LENGTH for path in output_paths):
+            raise RenderingError(
+                "The project and render directory path is too deep for Windows to create output clips. "
+                "Move the project to a shorter folder path and try again."
+            )
+        manifest_root = Path(root).expanduser().resolve().parent / "render_manifests"
+        manifest_root.mkdir(parents=True, exist_ok=True)
+        manifest_path = manifest_root / f"{session.final_directory.name}.json"
+        if manifest_path.exists():
+            raise RenderOutputError(
+                f"A render manifest already exists for this timeline: {manifest_path}. "
+                "Refusing to overwrite it."
+            )
         terminal.render_started(str(timeline_path), len(prepared), str(session.final_directory))
         rendered_duration_total = 0.0
         cumulative_drift = 0.0
@@ -444,7 +472,24 @@ def render_timeline(
         terminal.render_timing_report(timeline, rendered_items, cumulative_drift, worst_cumulative_drift)
         if worst_cumulative_drift > 0.001 and not terminal.confirm_render_drift():
             raise RenderConfirmationRejected("Operator declined to publish clips with timing drift.")
-        final_directory = session.publish()
+        manifest = {
+            "timeline_path": str(timeline_path),
+            "broadcast_start_timestamp": timeline["broadcast_start_timestamp"],
+            "rendered_duration_seconds": rendered_duration_total,
+            "render_directory": os.path.relpath(session.final_directory, manifest_root).replace(os.sep, "/"),
+            "files": rendered_items,
+        }
+        temporary_manifest = manifest_root / f".{manifest_path.stem}.{uuid.uuid4().hex}.tmp"
+        try:
+            temporary_manifest.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+            os.replace(temporary_manifest, manifest_path)
+            try:
+                final_directory = session.publish()
+            except BaseException:
+                manifest_path.unlink(missing_ok=True)
+                raise
+        finally:
+            temporary_manifest.unlink(missing_ok=True)
     except BaseException:
         if session is not None:
             session.discard()
@@ -460,6 +505,7 @@ def render_timeline(
     return {
         "timeline_path": str(timeline_path),
         "output_directory": str(final_directory),
+        "manifest_path": str(manifest_path),
         "file_count": len(prepared),
         "planned_duration_seconds": planned_duration_total,
         "rendered_duration_seconds": rendered_duration_total,
