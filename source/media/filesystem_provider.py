@@ -8,8 +8,10 @@ from typing import Any
 
 try:  # Supports both `import media...` and `import source.media...`.
     from .media_probe import probe_duration_seconds
+    from .repaired_media import load_repair_manifest, requires_preflight, resolve_media_path
 except ImportError:  # pragma: no cover - exercised by direct script imports
     from media_probe import probe_duration_seconds
+    from repaired_media import load_repair_manifest, requires_preflight, resolve_media_path
 
 CATEGORIES = ("movies", "dev-songs", "movie-songs", "songs", "ads")
 
@@ -22,11 +24,17 @@ def _folder_sort_key(path: Path) -> tuple[Any, ...]:
     return (1, path.name.casefold(), path.name)
 
 
-def _media_file(path: Path, category: str) -> dict[str, Any]:
+def _media_file(
+    path: Path,
+    category: str,
+    repair_records: dict[str, dict[str, Any]],
+    require_preflight: bool,
+) -> dict[str, Any]:
+    active_path = resolve_media_path(path, repair_records, require_record=require_preflight)
     return {
         "filename": path.name,
-        "path": str(path.resolve()),
-        "duration_seconds": probe_duration_seconds(path),
+        "path": str(active_path),
+        "duration_seconds": probe_duration_seconds(active_path),
         "category": category,
         "source_type": "filesystem",
     }
@@ -40,6 +48,8 @@ def _directory_record(path: Path) -> dict[str, str]:
 def discover_filesystem(media_root: str | Path) -> dict[str, Any]:
     """Return what exists beneath media_root, retaining missing/empty states."""
     root = Path(media_root)
+    repair_records = load_repair_manifest(root)
+    require_preflight = requires_preflight(root)
     categories: dict[str, Any] = {}
 
     for category in CATEGORIES:
@@ -55,7 +65,7 @@ def discover_filesystem(media_root: str | Path) -> dict[str, Any]:
             if category_exists:
                 entries = list(category_path.iterdir())
                 direct_files = [
-                    _media_file(p, category)
+                    _media_file(p, category, repair_records, require_preflight)
                     for p in sorted((item for item in entries if item.is_file()),
                                     key=lambda item: (item.name.casefold(), item.name))
                 ]
@@ -65,7 +75,7 @@ def discover_filesystem(media_root: str | Path) -> dict[str, Any]:
                         key=lambda item: (item.name.casefold(), item.name),
                     )
                     files = [
-                        _media_file(p, category)
+                        _media_file(p, category, repair_records, require_preflight)
                         for p in sorted(folder_path.iterdir(), key=lambda p: (p.name.casefold(), p.name))
                         if p.is_file()
                     ]
@@ -87,7 +97,7 @@ def discover_filesystem(media_root: str | Path) -> dict[str, Any]:
             ) if category_exists else []
             entry["folders"] = [_directory_record(child) for child in child_directories]
             entry["files"] = [
-                _media_file(p, category)
+                _media_file(p, category, repair_records, require_preflight)
                 for p in sorted(category_path.iterdir(), key=lambda p: (p.name.casefold(), p.name))
                 if p.is_file()
             ] if category_exists else []

@@ -3,6 +3,9 @@ __pycache__/
 videos/output/timelines/
 videos/output/renders/
 videos/output/render_manifests/
+videos/output/repair_reports/
+videos/output/repair_manifest.json
+videos/output/repaired/
 videos/**/*.mp4
 videos/**/*.mkv
 source/license.txt

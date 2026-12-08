@@ -191,6 +191,7 @@ def _stream_signature(document: dict[str, Any]) -> list[tuple[str, str]]:
     return [
         (str(stream.get("codec_type", "")), str(stream.get("codec_name", "")))
         for stream in document["streams"]
+        if stream.get("codec_type") in {"video", "audio"}
     ]
 
 
@@ -242,7 +243,10 @@ def _render_source_clip(
         "-ss", f"{start:.6f}",
         "-i", str(source_path),
         "-t", f"{end - start:.6f}",
-        "-map", "0",
+        # Render clips with picture and sound only. Subtitle, data, and
+        # attachment streams can use codecs unsupported by the output container.
+        "-map", "0:v?",
+        "-map", "0:a?",
         "-c", "copy",
         "-map_metadata", "0",
         "-map_chapters", "0",
