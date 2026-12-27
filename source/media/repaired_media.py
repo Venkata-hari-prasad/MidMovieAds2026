@@ -29,7 +29,11 @@ def load_repair_manifest(media_root: str | Path) -> dict[str, dict[str, Any]]:
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError(f"Could not read the media repair manifest: {exc}") from exc
     if not isinstance(document, dict) or document.get("final_status") not in {"PASS", "WARNING"}:
-        raise ValueError("The last media preflight ended fatally. Resolve its reported files and rerun 11_REPAIR.bat.")
+        raise ValueError(
+            "The last media preflight did not finish with usable media "
+            f"(status: {document.get('final_status') if isinstance(document, dict) else 'invalid manifest'}). "
+            "Resolve or repair the flagged files, then rerun 11_REPAIR.bat."
+        )
     records = document.get("files")
     if not isinstance(records, list):
         raise ValueError("The media repair manifest has no valid file inventory. Rerun 11_REPAIR.bat.")
@@ -38,6 +42,12 @@ def load_repair_manifest(media_root: str | Path) -> dict[str, dict[str, Any]]:
         for record in records
         if isinstance(record, dict) and isinstance(record.get("path"), str)
     }
+
+
+def media_record_for(source_path: str | Path, records: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    """Return the preflight record for a source path using the manifest key format."""
+    source = Path(source_path).expanduser().resolve()
+    return records.get(os.path.normcase(str(source)))
 
 
 def resolve_media_path(

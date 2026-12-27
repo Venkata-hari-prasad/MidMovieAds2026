@@ -8,10 +8,10 @@ from typing import Any
 
 try:  # Supports both `import media...` and `import source.media...`.
     from .media_probe import probe_duration_seconds
-    from .repaired_media import load_repair_manifest, requires_preflight, resolve_media_path
+    from .repaired_media import load_repair_manifest, media_record_for, requires_preflight, resolve_media_path
 except ImportError:  # pragma: no cover - exercised by direct script imports
     from media_probe import probe_duration_seconds
-    from repaired_media import load_repair_manifest, requires_preflight, resolve_media_path
+    from repaired_media import load_repair_manifest, media_record_for, requires_preflight, resolve_media_path
 
 CATEGORIES = ("movies", "dev-songs", "movie-songs", "songs", "ads")
 
@@ -31,10 +31,14 @@ def _media_file(
     require_preflight: bool,
 ) -> dict[str, Any]:
     active_path = resolve_media_path(path, repair_records, require_record=require_preflight)
+    record = media_record_for(path, repair_records)
+    canonical_duration = record.get("canonical_duration_seconds") if record else None
+    if require_preflight and (not isinstance(canonical_duration, (int, float)) or canonical_duration <= 0):
+        raise ValueError(f"Media has no verified packet-scan duration in the repair manifest. Rerun 11_REPAIR.bat: {path}")
     return {
         "filename": path.name,
         "path": str(active_path),
-        "duration_seconds": probe_duration_seconds(active_path),
+        "duration_seconds": canonical_duration if canonical_duration is not None else probe_duration_seconds(active_path),
         "category": category,
         "source_type": "filesystem",
     }
